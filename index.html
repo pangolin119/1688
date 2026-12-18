@@ -49,6 +49,7 @@ svg{width:100%;height:auto;display:block}
     <div><label>現金分母</label><input id="den" type="number" value="15"></div>
     <div><label>大於成本賣出</label><input id="sq" type="number" value="10"></div>
     <div><label>每次股價的%數</label><input id="vol" type="number" value="25" min="1" max="99"></div>
+    <div><label>最小變動%（低於不操作）</label><input id="thr" type="number" value="3" min="0" step="0.1"></div>
   </div>
   <div class="row" style="margin-top:10px"><button id="start">開始／重設</button><button class="g" id="sim">模擬 50 組 × 300 步</button></div>
   <div id="err" style="color:var(--up);margin-top:6px"></div>
@@ -99,6 +100,7 @@ svg{width:100%;height:auto;display:block}
 <li>現金／分母／股價不足 1 股時不下單，避免產生 0 股庫存。</li>
 <li>賣出庫存單位只會賣出該單位的股數，底倉不動。</li>
 <li>總持股為 0 時遊戲結束，不能放空。</li>
+<li>新股價與上一次股價的差距低於「最小變動%」時不操作（股價仍會更新成新的「上一次股價」）。</li>
 </ol></details>
 </main>
 <script>
@@ -125,7 +127,8 @@ function buy(p){
 function trade(p){
   if(!S||S.over)return;
   if(!(p>0)){$('err').textContent='股價必須大於 0。';return}
-  $('err').textContent='';S.price=p;
+  $('err').textContent='';const prev=S.price,th=(+$('thr').value||0)/100;S.price=p;
+  if(Math.abs(p-prev)/prev<th){log('股價 '+p+'：與上次 '+prev+' 差距不到 '+(+$('thr').value)+'%，不操作');render();return}
   if(S.lots.length===0){
     if(p>S.p0){
       const q=Math.min(S.sq,S.base);
@@ -158,13 +161,13 @@ function render(){
   if(S.over){o.style.display='block';o.textContent='遊戲結束：持股為 0。最終現金 '+S.cash.toLocaleString()+'。'}else o.style.display='none';
   $('go').disabled=$('up').disabled=S.over;
 }
-function simOnce(c,p0,h,den,sq,steps,vol){
+function simOnce(c,p0,h,den,sq,steps,vol,thr){
   let cash=f(c-h*p0),base=h,lots=[],price=p0,over=0;const curve=[c];
   for(let t=1;t<=steps;t++){
     if(!over){
-      const p=Math.max(0.01,f(price*(1+(Math.random()*2*vol-vol))));price=p;
+      const prev=price,p=Math.max(0.01,f(price*(1+(Math.random()*2*vol-vol))));price=p;const act=Math.abs(p-prev)/prev>=thr;
       const buyIt=()=>{const q=Math.floor(Math.floor(cash/den)/p);if(q>=1){cash=f(cash-q*p);lots.push({price:p,q})}};
-      if(!lots.length){
+      if(!act){}else if(!lots.length){
         if(p>p0){const q=Math.min(sq,base);base-=q;cash=f(cash+q*p)}else if(p<p0)buyIt();
       }else{
         lots.filter(l=>l.price<p).forEach(l=>{cash=f(cash+l.q*p)});
@@ -209,10 +212,10 @@ function barChart(labels,stacks,cols,mark){
   return s+'</svg>';
 }
 function simulate(){
-  const c=+$('cash').value,p0=+$('p0').value,h=Math.floor(+$('hold').value),den=+$('den').value,sq=Math.floor(+$('sq').value),vol=(+$('vol').value)/100;
+  const c=+$('cash').value,p0=+$('p0').value,h=Math.floor(+$('hold').value),den=+$('den').value,sq=Math.floor(+$('sq').value),vol=(+$('vol').value)/100,thr=(+$('thr').value||0)/100;
   if(!(p0>0)||!(den>0)||!(h>0)||!(sq>0)||!(c>=h*p0)||!(vol>0&&vol<1)){$('err').textContent='請先輸入有效的設定再模擬。';return}
   $('err').textContent='';
-  const N=50,steps=300,runs=Array.from({length:N},()=>simOnce(c,p0,h,den,sq,steps,vol));
+  const N=50,steps=300,runs=Array.from({length:N},()=>simOnce(c,p0,h,den,sq,steps,vol,thr));
   const fin=runs.map(r=>r.final).sort((a,b)=>a-b),ended=runs.filter(r=>r.over),surv=runs.filter(r=>!r.over);
   const mean=fin.reduce((a,b)=>a+b,0)/N,med=(fin[N/2-1]+fin[N/2])/2;
   const st=[[ended.length+' / '+N,'提早結束（持股歸零）'],[surv.length+' / '+N,'撐滿 300 步'],[Math.round(mean).toLocaleString(),'總資產平均'],[Math.round(med).toLocaleString(),'總資產中位數'],[Math.round(fin[0]).toLocaleString(),'最低'],[Math.round(fin[N-1]).toLocaleString(),'最高'],[runs.filter(r=>r.final>c).length+' / '+N,'最終高於起始現金']];
